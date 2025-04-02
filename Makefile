@@ -25,3 +25,19 @@ test-cmd: cmd/miqt-docker/miqt-docker
 .PHONY: build-all
 build-all: cmd/miqt-docker/miqt-docker
 	./cmd/miqt-docker/miqt-docker genbindings go build ./...
+
+# reset-gen resets each seaqt submodule's version branch to its first commit,
+# then overwrites the first commit's tree with master's contents.
+reset-gen:
+	git submodule update --init --recursive
+	for name in gen/seaqt-*; do \
+		branch=$$(git config -f .gitmodules submodule.$$name.branch); \
+		first=$$(git -C $$name rev-list --max-parents=0 HEAD); \
+		cd $$name && \
+		git switch "$$branch" && \
+		git reset --hard "$$first" && \
+		git checkout master -- . && \
+		git add -A && \
+		git commit --amend --no-edit && \
+		cd ../..; \
+	done
