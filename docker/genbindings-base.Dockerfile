@@ -56,3 +56,10 @@ RUN \
 
 ENV PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ENV GOFLAGS=-buildvcs=false
+
+# Nimble (for running; TODO move to separate image)
+RUN \
+    wget https://github.com/nim-lang/nimble/releases/download/v0.18.2/nimble-linux_x64.tar.gz && \
+    tar xvf nimble-linux_x64.tar.gz && \
+    mv nimble /usr/local/bin && \
+    rm nimble-linux_x64.tar.gz

@@ -29,7 +29,9 @@ $(VERSIONS:%=genbindings-%): genbindings-base cmd/miqt-docker/miqt-docker cmd/ge
 	export VERSION=$(@:genbindings-%=%) && \
 	cd cmd/genbindings && ../miqt-docker/miqt-docker genbindings-qt$${VERSION} ./genbindings && cd ../.. && \
 	for a in libseaqt/*; do cp -aR "$$a" "gen/seaqt-$${VERSION}/"; done && \
-	for a in libseaqt-$${VERSION%.*}/*; do cp -aR "$$a" gen/seaqt-$${VERSION}/; done
+	for a in libseaqt-$${VERSION%.*}/*; do cp -aR "$$a" gen/seaqt-$${VERSION}/; done && \
+	for a in libseaqt/*; do cp -aR "$$a" "gen/nim-seaqt-$${VERSION}/"; done && \
+	for a in libseaqt-$${VERSION%.*}/*; do cp -aR "$$a" gen/nim-seaqt-$${VERSION}/; done
 
 .PHONY: genbindings test-cmd
 test-cmd: cmd/miqt-docker/miqt-docker
@@ -95,5 +97,5 @@ test: $(VERSIONS:%=test-%)
 
 .PHONY: examples $(VERSIONS:%=examples-%)
 $(VERSIONS:%=examples-%): genbindings-base cmd/miqt-docker/miqt-docker
-	./cmd/miqt-docker/miqt-docker genbindings-qt$(@:examples-%=%) /bin/bash -c 'cd examples && make -j$$(nproc) seaqt-$(@:examples-%=%)'
+	./cmd/miqt-docker/miqt-docker genbindings-qt$(@:examples-%=%) /bin/bash -c 'cd examples && make -j$$(nproc) seaqt-$(@:examples-%=%) nim-seaqt-$(@:examples-%=%)'
 examples: $(VERSIONS:%=examples-%)

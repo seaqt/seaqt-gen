@@ -38,8 +38,13 @@ func buildQt5(clangBin, outDir, extraLibsDir, qtVersion string) {
 	majorMinor := toMajorMinor(qtVersion)
 	qtDir := filepath.Join(outDir, "seaqt-"+majorMinor)
 	seaqtDir := filepath.Join(qtDir, "seaqt")
+	nimSeaqtDir := filepath.Join(outDir, "nim-seaqt-"+majorMinor, "seaqt")
+	nimbleDir := filepath.Join(outDir, "nim-seaqt-"+majorMinor)
 
 	os.RemoveAll(seaqtDir)
+	os.RemoveAll(nimSeaqtDir)
+
+	writeNimbleFile(nimbleDir, qtVersion)
 
 	modules := []string{
 		// https://doc.qt.io/qt-5/qtmodules.html#qt-essentials
@@ -66,7 +71,7 @@ func buildQt5(clangBin, outDir, extraLibsDir, qtVersion string) {
 		generate(
 			"Qt"+lib, "Qt5"+lib, qtHeaders, qtVersion,
 			[]string{filepath.Join(qtHeaders, "Qt"+lib)},
-			clangBin, "", seaqtDir,
+			clangBin, "", seaqtDir, nimSeaqtDir,
 		)
 	}
 }
@@ -79,8 +84,13 @@ func buildQt6(clangBin, outDir, extraLibsDir, qtVersion string) {
 	majorMinor := toMajorMinor(qtVersion)
 	qtDir := filepath.Join(outDir, "seaqt-"+majorMinor)
 	seaqtDir := filepath.Join(qtDir, "seaqt")
+	nimSeaqtDir := filepath.Join(outDir, "nim-seaqt-"+majorMinor, "seaqt")
+	nimbleDir := filepath.Join(outDir, "nim-seaqt-"+majorMinor)
 
 	os.RemoveAll(seaqtDir)
+	os.RemoveAll(nimSeaqtDir)
+
+	writeNimbleFile(nimbleDir, qtVersion)
 
 	modules := []string{
 		"Core", "Gui", "Widgets", "Network", "Multimedia", "MultimediaWidgets",
@@ -106,7 +116,7 @@ func buildQt6(clangBin, outDir, extraLibsDir, qtVersion string) {
 		generate(
 			"Qt"+lib, "Qt6"+lib, qtHeaders, qtVersion,
 			[]string{filepath.Join(qtHeaders, "Qt"+lib)},
-			clangBin, "--std=c++17", seaqtDir,
+			clangBin, "--std=c++17", seaqtDir, nimSeaqtDir,
 		)
 	}
 }
