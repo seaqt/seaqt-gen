@@ -1,6 +1,8 @@
 SHELL := /bin/bash
 GO := go
 
+VERSIONS := 5.15 6.4
+
 .PHONY: all
 all: genbindings
 
@@ -17,6 +19,11 @@ cmd/genbindings/genbindings: go.mod cmd/genbindings/*.go
 .PHONY: genbindings
 genbindings: cmd/miqt-docker/miqt-docker cmd/genbindings/genbindings
 	cd cmd/genbindings && ../miqt-docker/miqt-docker genbindings ./genbindings
+	cd gen/ ;\
+	for a in *seaqt-*; do cp -aR ../libseaqt/* $$a; done ;\
+	for v in $(VERSIONS); do \
+		for a in *seaqt-$${v}; do cp -aR ../libseaqt-$${v%%.*}/* $$a; done ;\
+	done
 
 .PHONY: test-cmd
 test-cmd: cmd/miqt-docker/miqt-docker
@@ -41,3 +48,26 @@ reset-gen:
 		git commit --amend --no-edit && \
 		cd ../..; \
 	done
+
+gencommits: genbindings
+	git submodule foreach git add -A ;\
+	git submodule foreach 'git commit -am "update bindings" || :'
+
+genbranches:
+	export GIT_BRANCH=$$(git rev-parse --abbrev-ref HEAD);\
+	cd gen/ ;\
+	for v in $(VERSIONS); do \
+		for a in *seaqt-$$v; do cd $$a && git switch -C $$GIT_BRANCH-$$v && cd ..; done ;\
+	done
+
+.PHONY: all genbindings gencommits github-ssh
+
+github-ssh:
+	git config url."git@github.com:".insteadOf "https://github.com/"
+	git submodule foreach --recursive 'git config url."git@github.com:".insteadOf "https://github.com/"'
+
+.PHONY: test $(VERSIONS:%=test-%)
+$(VERSIONS:%=test-%): cmd/miqt-docker/miqt-docker
+	./cmd/miqt-docker/miqt-docker genbindings /bin/bash -c 'cd gen/seaqt-$(@:test-%=%) && make -j$$(nproc) test'
+test: $(VERSIONS:%=test-%)
+
