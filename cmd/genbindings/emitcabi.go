@@ -17,7 +17,7 @@ func cppComment(s string) string {
 func cReservedWord(s string) bool {
 	// parameter names that appear as properties in Qt, for example
 	switch s {
-	case "default": // not language-reserved words, but a binding-reserved words
+	case "default", "vtbl", "vdata": // not language-reserved words, but a binding-reserved words
 		return true
 	default:
 		return false
@@ -66,16 +66,23 @@ func cabiProtectedBaseName(c CppClass, m CppMethod) string {
 	return cabiClassName(c.ClassName) + `_protectedbase_` + m.SafeMethodName()
 }
 
-func cabiOverrideVirtualName(c CppClass, m CppMethod) string {
-	return cabiClassName(c.ClassName) + `_override_virtual_` + m.SafeMethodName()
-}
-
 func cppSubclassName(c CppClass) string {
 	return "Virtual" + strings.Replace(c.ClassName, `::`, ``, -1)
 }
 
 func cabiStaticMetaObjectName(c CppClass) string {
 	return cabiClassName(c.ClassName) + `_staticMetaObject`
+}
+
+func cabiVtableStructName(c CppClass) string {
+	return cabiClassName(c.ClassName) + `_VTable`
+}
+
+func cabiToVdataName(c CppClass) string {
+	return cabiClassName(c.ClassName) + `_vdata`
+}
+func cabiFromVdataName(c CppClass) string {
+	return `vdata_` + cabiClassName(c.ClassName)
 }
 
 func (p CppParameter) RenderTypeCabi() string {
@@ -213,8 +220,11 @@ func (p CppParameter) RenderTypeIntermediateCpp() string {
 }
 
 // emitParametersCpp emits the parameter definitions exactly how Qt C++ defines them.
-func emitParametersCpp(m CppMethod) string {
+func emitParametersCpp(m CppMethod, vtable string) string {
 	tmp := make([]string, 0, len(m.Parameters))
+	if len(vtable) > 0 {
+		tmp = append(tmp, "const "+vtable+"* vtbl")
+	}
 	for _, p := range m.Parameters {
 		tmp = append(tmp, p.RenderTypeQtCpp()+" "+p.cParameterName())
 	}
@@ -259,9 +269,12 @@ func emitParametersCabi(m CppMethod, selfType string) string {
 	return strings.Join(tmp, ", ")
 }
 
-func emitParametersCABI2CppForwarding(params []CppParameter, indent string) (preamble string, forwarding string) {
+func emitParametersCABI2CppForwarding(params []CppParameter, indent string, vtable bool) (preamble string, forwarding string) {
 	tmp := make([]string, 0, len(params)+1)
 
+	if vtable {
+		tmp = append(tmp, "vtbl")
+	}
 	for _, p := range params {
 		addPre, addFwd := emitCABI2CppForwarding(p, indent)
 		preamble += addPre
@@ -276,144 +289,6 @@ func makeNamePrefix(in string) string {
 	return replacer.Replace(in)
 }
 
-// emitCABI2CppFreeReturn frees the malloc'd C memory of a CABI value that a Go
-// virtual-override callback returned and handed to C++ (the Go side no longer
-// defer-frees it — that was a use-after-free). Mirrors the heap-allocating cases
-// of emitCABI2CppForwarding; emits nothing for pointer types.
-// Qt value types returned by value are a heap copy made by the Go side (see
-// cabiVirtualReturnCopyName), so they are deleted here.
-func emitCABI2CppFreeReturn(p CppParameter, varname, indent string) string {
-	if p.ParameterType == "QString" || p.ParameterType == "QByteArray" || p.ParameterType == "QAnyStringView" {
-		return indent + "free(" + varname + ".data);\n"
-	}
-	if p.isValueClassType() {
-		return indent + "delete " + varname + ";\n"
-	}
-	if listType, _, ok := p.QListOf(); ok {
-		np := makeNamePrefix(varname) + "_free"
-		listType.ParameterName = np + "_arr[i]"
-		inner := emitCABI2CppFreeReturn(listType, np+"_arr[i]", indent+"\t")
-		s := ""
-		// Only emit the per-element loop when there is actually an element to
-		// free; for borrowed-pointer element types (e.g. QModelIndex*) the inner
-		// free is empty, so emitting the loop would leave dead code plus an
-		// unused _arr variable (-Wunused-variable).
-		if inner != "" {
-			s += indent + listType.RenderTypeCabi() + "* " + np + "_arr = static_cast<" + listType.RenderTypeCabi() + "*>(" + varname + ".data);\n"
-			s += indent + "for(size_t i = 0; i < " + varname + ".len; ++i) {\n"
-			s += inner
-			s += indent + "}\n"
-		}
-		s += indent + "free(" + varname + ".data);\n"
-		return s
-	}
-	if kType, vType, _, ok := p.QMapOf(); ok {
-		return emitCABI2CppFreeReturnKeysValues(kType, vType, varname, varname+".len", indent)
-	}
-	if kType, vType, ok := p.QPairOf(); ok {
-		return emitCABI2CppFreeReturnKeysValues(kType, vType, varname, "1", indent)
-	}
-	// Pointer types: nothing was allocated for us
-	return ""
-}
-
-// emitCABI2CppFreeReturnKeysValues frees the keys and values arrays of a
-// seaqt_map (QMap or QPair) returned by a Go virtual-override callback, and
-// anything each element owns.
-func emitCABI2CppFreeReturnKeysValues(kType, vType CppParameter, varname, length, indent string) string {
-	np := makeNamePrefix(varname) + "_free"
-	innerK := emitCABI2CppFreeReturn(kType, np+"_karr[i]", indent+"\t")
-	innerV := emitCABI2CppFreeReturn(vType, np+"_varr[i]", indent+"\t")
-	s := ""
-	if innerK != "" {
-		s += indent + kType.RenderTypeCabi() + "* " + np + "_karr = static_cast<" + kType.RenderTypeCabi() + "*>(" + varname + ".keys);\n"
-	}
-	if innerV != "" {
-		s += indent + vType.RenderTypeCabi() + "* " + np + "_varr = static_cast<" + vType.RenderTypeCabi() + "*>(" + varname + ".values);\n"
-	}
-	if innerK != "" || innerV != "" {
-		s += indent + "for(size_t i = 0; i < " + length + "; ++i) {\n"
-		s += innerK
-		s += innerV
-		s += indent + "}\n"
-	}
-	s += indent + "free(" + varname + ".keys);\n"
-	s += indent + "free(" + varname + ".values);\n"
-	return s
-}
-
-// isValueClassType reports whether p is a Qt class passed by value, which the
-// CABI carries as a pointer to a heap copy.
-func (p CppParameter) isValueClassType() bool {
-	if p.Pointer || p.ByRef || p.ParameterType == "QString" || p.ParameterType == "QByteArray" {
-		return false
-	}
-	_, ok := KnownClassnames[p.ParameterType]
-	return ok
-}
-
-// valueClassTypes returns the Qt classes held by value in p, either directly
-// or as a QList/QMap/QPair element.
-func (p CppParameter) valueClassTypes() []CppParameter {
-	if p.isValueClassType() {
-		return []CppParameter{p}
-	}
-	if t, _, ok := p.QListOf(); ok {
-		return t.valueClassTypes()
-	}
-	if kType, vType, _, ok := p.QMapOf(); ok {
-		return append(kType.valueClassTypes(), vType.valueClassTypes()...)
-	}
-	if kType, vType, ok := p.QPairOf(); ok {
-		return append(kType.valueClassTypes(), vType.valueClassTypes()...)
-	}
-	return nil
-}
-
-// virtualReturnCopyTypes returns the distinct Qt classes that c's virtual
-// methods return by value, for which a cabiVirtualReturnCopyName helper is
-// emitted.
-func virtualReturnCopyTypes(c CppClass) []CppParameter {
-	var ret []CppParameter
-	seen := map[string]struct{}{}
-	for _, m := range c.VirtualMethods() {
-		for _, t := range m.ReturnType.valueClassTypes() {
-			if _, ok := seen[t.ParameterType]; ok {
-				continue
-			}
-			seen[t.ParameterType] = struct{}{}
-			ret = append(ret, t)
-		}
-	}
-	return ret
-}
-
-// cabiVirtualReturnCopyName is a helper that makes a heap copy of a Qt value
-// type. A Go virtual-override callback returns such a copy, so that C++ owns
-// it after the callback returns: the Go object it was copied from may be
-// deleted by its finalizer as soon as the callback returns.
-func cabiVirtualReturnCopyName(c CppClass, t CppParameter) string {
-	return cabiClassName(c.ClassName) + "_virtualreturncopy_" + cabiClassName(t.ParameterType)
-}
-
-// isConstCharPointer reports whether p is a `const char*`.
-func (p CppParameter) isConstCharPointer() bool {
-	return p.ParameterType == "char" && p.Const && p.Pointer && p.PointerCount == 1 && !p.ByRef
-}
-
-// hasConstCharPointerVirtualReturn reports whether any class in src has a
-// virtual method returning `const char*`, whose subclass override stores the
-// returned strings in a std::set<std::string>.
-func hasConstCharPointerVirtualReturn(src *CppParsedHeader) bool {
-	for _, c := range src.Classes {
-		for _, m := range c.VirtualMethods() {
-			if m.ReturnType.isConstCharPointer() {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 func emitCABI2CppForwarding(p CppParameter, indent string) (preamble string, forwarding string) {
 
@@ -801,7 +676,6 @@ func getCabiZeroValue(p CppParameter) string {
 
 	if p.Pointer && !(p.ParameterType == "QString") {
 		return getCppZeroValue(p)
-
 	} else if ev, ok := KnownEnums[p.ParameterType]; ok {
 		// In CABI the zero value may be the underlying type of an enum instead
 		return "(" + ev.Enum.UnderlyingType.RenderTypeCabi() + ")(0)"
@@ -1031,9 +905,30 @@ extern "C" {
 		className := cabiClassName(c.ClassName)
 		virtualMethods := c.VirtualMethods()
 		protectedMethods := c.ProtectedMethods()
+		derivedName := ifv(len(virtualMethods) > 0, cppSubclassName(c), className)
+
+		if len(virtualMethods) > 0 {
+			ret.WriteString(`typedef struct ` + derivedName + ` ` + derivedName + ";\n")
+			ret.WriteString(`typedef struct ` + cabiVtableStructName(c) + `{
+`)
+			fmt.Fprintf(&ret, "	void (*destructor)(%s* self);\n", derivedName)
+			for _, m := range virtualMethods {
+				ret.WriteString(fmt.Sprintf("	%s (*%s)(%s);\n", m.ReturnType.RenderTypeCabi(), m.SafeMethodName(), emitParametersCabi(m, ifv(m.IsConst, "const ", "")+derivedName+"*")))
+			}
+			ret.WriteString("}" + cabiVtableStructName(c) + ";\n\n")
+
+			ret.WriteString("void* " + cabiToVdataName(c) + "(" + derivedName + "* self);\n" +
+				derivedName + "* " + cabiFromVdataName(c) + "(void* vdata);\n",
+			)
+
+			ret.WriteString("\n")
+		}
 
 		for i, ctor := range c.Ctors {
-			ret.WriteString(fmt.Sprintf("%s* %s(%s);\n", className, cabiNewName(c, i), emitParametersCabiConstructor(&c, &ctor)))
+			ret.WriteString(fmt.Sprintf("%s* %s(%s);\n", derivedName, cabiNewName(c, i), emitParametersCabiConstructor(&c, &ctor, len(virtualMethods) > 0)))
+		}
+		if len(c.Ctors) > 0 {
+			ret.WriteString("\n")
 		}
 
 		if len(c.DirectInheritClassInfo()) > 0 {
@@ -1072,30 +967,25 @@ extern "C" {
 		}
 
 		for _, m := range virtualMethods {
-			ret.WriteString(fmt.Sprintf("bool %s(%s* self, intptr_t slot);\n", cabiOverrideVirtualName(c, m), "void" /*methodPrefixName*/))
+			ret.WriteString(fmt.Sprintf("%s %s(%s);\n", m.ReturnType.RenderTypeCabi(), cabiVirtualBaseName(c, m), emitParametersCabi(m, ifv(m.IsConst, "const ", "")+derivedName+"*")))
+		}
 
-			ret.WriteString(fmt.Sprintf("%s %s(%s);\n", m.ReturnType.RenderTypeCabi(), cabiVirtualBaseName(c, m), emitParametersCabi(m, ifv(m.IsConst, "const ", "")+"void" /*className*/ +"*")))
-		}
-		for _, t := range virtualReturnCopyTypes(c) {
-			ret.WriteString(fmt.Sprintf("%s %s(%s src);\n", t.RenderTypeCabi(), cabiVirtualReturnCopyName(c, t), t.RenderTypeCabi()))
-		}
 		if len(virtualMethods) > 0 {
 			ret.WriteString("\n")
 
 			for _, m := range protectedMethods {
-				ret.WriteString(fmt.Sprintf("%s %s(bool* _dynamic_cast_ok, %s);\n", m.ReturnType.RenderTypeCabi(), cabiProtectedBaseName(c, m), emitParametersCabi(m, ifv(m.IsConst, "const ", "")+"void" /*className*/ +"*")))
+				ret.WriteString(fmt.Sprintf("%s %s(%s);\n", m.ReturnType.RenderTypeCabi(), cabiProtectedBaseName(c, m), emitParametersCabi(m, ifv(m.IsConst, "const ", "")+derivedName+"*")))
 			}
 			if len(protectedMethods) > 0 {
+
 				ret.WriteString("\n")
 			}
 		}
 
-		for _, m := range c.PrivateSignals {
-			ret.WriteString(fmt.Sprintf("%s %s(%s* self, intptr_t slot);\n", m.ReturnType.RenderTypeCabi(), cabiConnectName(c, m), className))
-		}
-		if len(c.PrivateSignals) > 0 {
-			ret.WriteString("\n")
-		}
+		// TODO private signals: https://github.com/mappu/miqt/pull/225
+		// for _, m := range c.PrivateSignals {
+		// 	ret.WriteString(fmt.Sprintf("%s %s(%s* self, intptr_t slot);\n", m.ReturnType.RenderTypeCabi(), cabiConnectName(c, m), className))
+		// }
 
 		for _, p := range c.Props {
 			if p.PropertyName == "staticMetaObject" {
@@ -1120,9 +1010,14 @@ extern "C" {
 	return ret.String(), nil
 }
 
-func emitParametersCabiConstructor(c *CppClass, ctor *CppMethod) string {
+func emitParametersCabiConstructor(c *CppClass, ctor *CppMethod, vtable bool) string {
 
 	slist := make([]string, 0, len(ctor.Parameters))
+	if vtable {
+		slist = append(slist, "const "+cabiVtableStructName(*c)+"* vtbl")
+		slist = append(slist, "size_t vdata")
+	}
+
 	for _, p := range ctor.Parameters {
 		slist = append(slist, p.RenderTypeCabi()+" "+p.cParameterName())
 	}
@@ -1154,10 +1049,6 @@ func emitBindingCpp(src *CppParsedHeader, filename string) (string, error) {
 		ret.WriteString(`#include <` + ref + ">\n")
 	}
 
-	if hasConstCharPointerVirtualReturn(src) {
-		ret.WriteString("#include <set>\n")
-		ret.WriteString("#include <string>\n")
-	}
 
 	ret.WriteString(`#include <` + filename + ">\n")
 	ret.WriteString(`#include "gen_` + filename + "\"\n")
@@ -1171,6 +1062,28 @@ func emitBindingCpp(src *CppParsedHeader, filename string) (string, error) {
 	if platformRestriction != nil {
 		ret.WriteString(`#if ` + platformRestriction.CxxIf() + "\n\n")
 	}
+
+	// When allocating extra data for the user, the pointer we return must be
+	// suitably aligned for the size they pass in - technically we could align
+	// less by storing the size that the user passes in but this requires
+	// additional storage of itself which defeats the purpose - we could also
+	// force the caller to give the size in all relevant contexts, which is a bit
+	// of a bother.
+	// Once support for Qt5 is dropped, C++14-style sized operator-delete would
+	// maybe tip the scale here.
+	// #ifndef needed for unity build support
+	ret.WriteString(`
+#ifndef SEAQT_ALIGNED_SIZEOF
+#define SEAQT_ALIGNED_SIZEOF 1
+#include <cstddef>
+template<typename T>
+static constexpr std::size_t seaqt_aligned_sizeof() {
+	constexpr auto alignment = sizeof(std::max_align_t);
+	return (sizeof(T) + alignment - 1) & ~(alignment - 1);
+}
+#endif
+
+`)
 
 	// Write prototypes for functions that the host language bindings should export
 	// for virtual function overrides
@@ -1196,16 +1109,6 @@ extern "C" {
 				ret.WriteString(callback)
 			}
 		}
-
-		for _, m := range c.VirtualMethods() {
-			callback := m.ReturnType.RenderTypeCabi() + " " + cabiCallbackName(c, m) + "(" + ifv(m.IsConst, "const ", "") + cabiClassName(c.ClassName) + "*, intptr_t"
-
-			for _, p := range m.Parameters {
-				callback += ", " + p.RenderTypeCabi()
-			}
-			callback += ");\n"
-			ret.WriteString(callback)
-		}
 	}
 
 	ret.WriteString(
@@ -1222,14 +1125,20 @@ extern "C" {
 
 		if len(virtualMethods) > 0 {
 			subclassName := cppSubclassName(c)
+			vtableStructName := cabiVtableStructName(c)
 
 			ret.WriteString("class " + subclassName + " final : public " + c.ClassName + " {\n" +
+				"\tconst " + vtableStructName + "* vtbl;\n" +
 				"public:\n" +
+				"\tfriend void* " + cabiToVdataName(c) + "(" + subclassName + "* self);\n" +
+				"\tfriend " + subclassName + "* " + cabiFromVdataName(c) + "(void* vdata);\n" +
 				"\n",
 			)
 
 			for _, ctor := range c.Ctors {
-				ret.WriteString("\t" + subclassName + "(" + emitParametersCpp(ctor) + "): " + c.ClassName + "(" + emitParameterNames(ctor) + ") {}\n")
+				ret.WriteString(
+					"\t" + subclassName + "(" + emitParametersCpp(ctor, vtableStructName) + "): " +
+						c.ClassName + "(" + emitParameterNames(ctor) + "), vtbl(vtbl) {}\n")
 			}
 			ret.WriteString("\n")
 
@@ -1243,16 +1152,22 @@ extern "C" {
 				)
 			} else {
 				ret.WriteString(
-					"\tvirtual ~" + subclassName + "() override = default;\n" +
+					"\tvirtual ~" + subclassName + "() override { if(vtbl->destructor) vtbl->destructor(this); }\n" +
 						"\n",
 				)
 			}
+
+			// Since the allocation was performed using a sized operator new, we must
+			// use an unsized delete (or store the size!)
+			// https://isocpp.org/files/papers/n3778.html#class.free
+			// https://eli.thegreenplace.net/2015/c-deleting-destructors-and-virtual-operator-delete/
+			ret.WriteString("\tvoid operator delete(void* p) { ::operator delete(p); }\n")
 
 			for _, m := range virtualMethods {
 
 				{
 					var maybeReturn, maybeReturn2 string
-					var returnTransformP, returnTransformF, returnFree string
+					var returnTransformP, returnTransformF string
 					if !m.ReturnType.Void() {
 						maybeReturn = "return "
 
@@ -1260,52 +1175,16 @@ extern "C" {
 						returnParam := m.ReturnType // copy
 						returnParam.ParameterName = "callback_return_value"
 						returnTransformP, returnTransformF = emitCABI2CppForwarding(returnParam, "\t\t")
-						// The Go callback hands us malloc'd CABI memory and no longer frees it;
-						// free it here after the copy into the C++ return type.
-						returnFree = emitCABI2CppFreeReturn(returnParam, "callback_return_value", "\t\t")
-
-						if returnParam.isConstCharPointer() {
-							// The caller may keep the returned pointer (e.g. QsciScintilla
-							// stores QsciLexer::wordCharacters()), so it must outlive this
-							// call. Copy the malloc'd C string into storage owned by this
-							// object, free it, and return the stored copy instead.
-							storageVarname := "cstrings__" + m.SafeMethodName()
-							ret.WriteString(
-								"\t// Storage for the strings returned by the Go implementation\n" +
-									"\tmutable std::set<std::string> " + storageVarname + ";\n" +
-									"\n",
-							)
-							returnTransformP = "\t\tconst char* callback_return_value_stored = " + storageVarname + ".insert(std::string(callback_return_value)).first->c_str();\n"
-							returnFree = "\t\tfree(const_cast<char*>(callback_return_value));\n"
-							returnTransformF = "callback_return_value_stored"
-						}
-
-						if returnParam.isValueClassType() {
-							// The Go callback hands us a heap copy that we own (the
-							// Go object it came from may already be deleted by its
-							// finalizer). Copy it into the return value, then delete it.
-							returnTransformP += "\t\t" + m.ReturnType.RenderTypeQtCpp() + " callback_return_value_ret = " + returnTransformF + ";\n"
-							returnTransformF = "callback_return_value_ret"
-						}
 					}
-
-					handleVarname := "handle__" + m.SafeMethodName()
-
-					ret.WriteString(
-						"\t// cgo.Handle value for overwritten implementation\n" +
-							"\tintptr_t " + handleVarname + " = 0;\n" +
-							"\n",
-					)
 
 					// In the case of method overloads, we always need to use the
 					// original method name (CppCallTarget), not the MethodName
 
 					ret.WriteString(
-						"\t// Subclass to allow providing a Go implementation\n" +
-							"\tvirtual " + m.ReturnType.RenderTypeQtCpp() + " " + m.CppCallTarget() + "(" + emitParametersCpp(m) + ") " + ifv(m.IsConst, "const ", "") + ifv(len(m.Noexcept) > 0, m.Noexcept+" ", "") + "override {\n",
+						"\tvirtual " + m.ReturnType.RenderTypeQtCpp() + " " + m.CppCallTarget() + "(" + emitParametersCpp(m, "") + ") " + ifv(m.IsConst, "const ", "") + ifv(len(m.Noexcept) > 0, m.Noexcept+" ", "") + "override {\n",
 					)
 
-					ret.WriteString("\t\tif (" + handleVarname + " == 0) {\n")
+					ret.WriteString("\t\tif (vtbl->" + m.SafeMethodName() + " == 0) {\n")
 					if m.IsPureVirtual {
 						if m.ReturnType.Void() {
 							ret.WriteString("\t\t\treturn; // Pure virtual, there is no base we can call\n")
@@ -1323,8 +1202,6 @@ extern "C" {
 
 					paramArgs := []string{}
 					paramArgs = append(paramArgs, "this")
-					paramArgs = append(paramArgs, handleVarname)
-
 					var signalCode string
 
 					for i, p := range m.Parameters {
@@ -1335,10 +1212,9 @@ extern "C" {
 					ret.WriteString(
 						"\n" +
 							signalCode +
-							"\t\t" + maybeReturn2 + cabiCallbackName(c, m) + "(" + strings.Join(paramArgs, `, `) + ");\n" +
+							"\t\t" + maybeReturn2 + "vtbl->" + m.SafeMethodName() + "(" + strings.Join(paramArgs, `, `) + ");\n" +
 							returnTransformP +
-							returnFree +
-							ifv(maybeReturn == "", "", "\t\treturn "+returnTransformF+";") + "\n" +
+							ifv(maybeReturn == "", "", "\t\treturn "+returnTransformF+";\n") +
 							"\t}\n" +
 
 							"\n",
@@ -1354,13 +1230,8 @@ extern "C" {
 					// real Qt parameters, in case there are protected enum types
 					// (e.g. QAbstractItemView::CursorAction)
 
-					// Because (in the Go projection) this is only exposed as a
-					// super() argument to a real virtual override, we know that
-					// the pointer type correctly points to our subclass and
-					// therefore no dynamic_cast<> validation is required
-
 					ret.WriteString(
-						"\tfriend " + m.ReturnType.RenderTypeCabi() + " " + cabiVirtualBaseName(c, m) + "(" + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+"void*") + ");\n\n",
+						"\tfriend " + m.ReturnType.RenderTypeCabi() + " " + cabiVirtualBaseName(c, m) + "(" + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+subclassName+"*") + ");\n\n",
 					)
 
 				}
@@ -1377,7 +1248,7 @@ extern "C" {
 				// (e.g. QAbstractItemView::CursorAction)
 
 				ret.WriteString(
-					"\tfriend " + m.ReturnType.RenderTypeCabi() + " " + cabiProtectedBaseName(c, m) + "(bool* _dynamic_cast_ok, " + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+"void*") + ");\n",
+					"\tfriend " + m.ReturnType.RenderTypeCabi() + " " + cabiProtectedBaseName(c, m) + "(" + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+subclassName+"*") + ");\n",
 				)
 			}
 
@@ -1386,12 +1257,14 @@ extern "C" {
 					"\n")
 		}
 
+		derivedName := ifv(len(virtualMethods) > 0, cppSubclassName(c), cabiClassName(c.ClassName))
+
 		for i, ctor := range c.Ctors {
 
-			preamble, forwarding := emitParametersCABI2CppForwarding(ctor.Parameters, "\t")
+			preamble, forwarding := emitParametersCABI2CppForwarding(ctor.Parameters, "\t", len(virtualMethods) > 0)
 
 			ret.WriteString(
-				className + "* " + cabiNewName(c, i) + "(" + emitParametersCabi(ctor, "") + ") {\n",
+				derivedName + "* " + cabiNewName(c, i) + "(" + emitParametersCabiConstructor(&c, &ctor, len(virtualMethods) > 0) + ") {\n",
 			)
 
 			if ctor.RequireCpp != nil {
@@ -1400,12 +1273,20 @@ extern "C" {
 				)
 			}
 
-			ret.WriteString(
-				preamble +
-					"\treturn new (std::nothrow) " +
-					ifv(len(virtualMethods) > 0, cppSubclassName(c), c.ClassName) +
-					"(" + forwarding + ");\n",
-			)
+			ret.WriteString(preamble)
+
+			if len(virtualMethods) > 0 {
+				// Allocate memory for the type and requested user data avoiding variable
+				// name.
+				ret.WriteString(
+					"\tvoid* _mem_ = ::operator new(seaqt_aligned_sizeof<" + derivedName + ">() + vdata, std::nothrow);\n" +
+						"\treturn _mem_ ? new (_mem_)" + derivedName + "(" + forwarding + ") : nullptr;\n",
+				)
+			} else {
+				ret.WriteString(
+					"\treturn new (std::nothrow) " + derivedName + "(" + forwarding + ");\n",
+				)
+			}
 
 			if ctor.RequireCpp != nil {
 				ret.WriteString(
@@ -1454,7 +1335,7 @@ extern "C" {
 
 			// Need to take an extra 'self' parameter
 
-			preamble, forwarding := emitParametersCABI2CppForwarding(m.Parameters, "\t")
+			preamble, forwarding := emitParametersCABI2CppForwarding(m.Parameters, "\t", false)
 
 			// callTarget is an rvalue representing the full C++ function call.
 			callTarget := "self->"
@@ -1573,14 +1454,13 @@ extern "C" {
 
 				ret.WriteString(
 					`void ` + cabiConnectName(c, m) + `(` + className + `* self, intptr_t slot) {` + "\n" +
-						"\t" + className + `::connect(self, ` + exactSignal + `, self, [=](` + emitParametersCpp(m) + `) {` + "\n" +
+						"\t" + className + `::connect(self, ` + exactSignal + `, self, [=](` + emitParametersCpp(m, "") + `) {` + "\n" +
 						signalCode +
 						"\t});\n" +
 						"}\n" +
 						"\n",
 				)
 			}
-
 		}
 
 		// FIXME(hack): In some platforms (Android Qt 5), instantiating a
@@ -1626,6 +1506,12 @@ extern "C" {
 
 			subclassName := cppSubclassName(c)
 
+			ret.WriteString(
+				"void* " + cabiToVdataName(c) + "(" + subclassName + "* self) { return reinterpret_cast<void*>(reinterpret_cast<char*>(self) + seaqt_aligned_sizeof<" + subclassName + ">()); }\n" +
+					subclassName + "* " + cabiFromVdataName(c) + "(void* vdata) { return reinterpret_cast<" + subclassName + "*>(reinterpret_cast<char*>(vdata) - seaqt_aligned_sizeof<" + subclassName + ">()); }\n" +
+					"\n",
+			)
+
 			// Virtual override helpers
 			for _, m := range virtualMethods {
 
@@ -1634,19 +1520,6 @@ extern "C" {
 				// The pointer that we are passed is the base type, not the subclassed
 				// type. First cast the void* to the base type, and only then,
 				// upclass it
-
-				ret.WriteString(
-					`bool ` + cabiOverrideVirtualName(c, m) + `(void* self, intptr_t slot) {` + "\n" +
-						"\t" + subclassName + "* self_cast = dynamic_cast<" + subclassName + "*>( (" + c.ClassName + "*)(self) );\n" +
-						"\tif (self_cast == nullptr) {\n" +
-						"\t\treturn false;\n" +
-						"\t}\n" +
-						"\n" +
-						"\tself_cast->handle__" + m.SafeMethodName() + " = slot;\n" +
-						"\treturn true;\n" +
-						"}\n" +
-						"\n",
-				)
 
 				// 2. Add CABI function to call the base method
 
@@ -1658,13 +1531,13 @@ extern "C" {
 					// qualified syntax (`MiqtSubclass->QFoo::Bar()`). This method
 					// takes and returns CABI types.
 
-					vbpreamble, vbforwarding := emitParametersCABI2CppForwarding(m.Parameters, "\t")
+					vbpreamble, vbforwarding := emitParametersCABI2CppForwarding(m.Parameters, "\t", false)
 
-					callTarget := "static_cast<" + ifv(m.IsConst, "const ", "") + subclassName + "*>(self)->" + c.ClassName + "::" + m.CppCallTarget() + "(" + vbforwarding + ")"
+					callTarget := "self->" + c.ClassName + "::" + m.CppCallTarget() + "(" + vbforwarding + ")"
 
 					ret.WriteString(
-						m.ReturnType.RenderTypeCabi() + " " + cabiVirtualBaseName(c, m) + "(" + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+"void*") + ") {\n" +
-							vbpreamble +
+						m.ReturnType.RenderTypeCabi() + " " + cabiVirtualBaseName(c, m) + "(" + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+subclassName+"*") + ") {\n" +
+							vbpreamble + "\n" +
 							fixupProtectedReferences(emitAssignCppToCabi("\treturn ", m.ReturnType, callTarget)) +
 							"}\n" +
 							"\n",
@@ -1673,30 +1546,14 @@ extern "C" {
 				}
 			}
 
-			for _, t := range virtualReturnCopyTypes(c) {
-				ret.WriteString(
-					t.RenderTypeCabi() + " " + cabiVirtualReturnCopyName(c, t) + "(" + t.RenderTypeCabi() + " src) {\n" +
-						"\treturn new " + cabiClassName(t.ParameterType) + "(*src);\n" +
-						"}\n" +
-						"\n",
-				)
-			}
 
 			for _, m := range protectedMethods {
 
-				vbpreamble, vbforwarding := emitParametersCABI2CppForwarding(m.Parameters, "\t\t")
-				vbCallTarget := "self_cast->" + m.CppCallTarget() + "(" + vbforwarding + ")"
+				vbpreamble, vbforwarding := emitParametersCABI2CppForwarding(m.Parameters, "\t\t", false)
+				vbCallTarget := "self->" + m.CppCallTarget() + "(" + vbforwarding + ")"
 
 				ret.WriteString(
-					m.ReturnType.RenderTypeCabi() + " " + cabiProtectedBaseName(c, m) + "(bool* _dynamic_cast_ok, " + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+"void*") + ") {\n" +
-
-						"\t" + subclassName + "* self_cast = dynamic_cast<" + subclassName + "*>( (" + c.ClassName + "*)(self) );\n" +
-						"\tif (self_cast == nullptr) {\n" +
-						"\t\t*_dynamic_cast_ok = false;\n" +
-						"\t\treturn " + getCabiZeroValue(m.ReturnType) + ";\n" +
-						"\t}\n" +
-						"\n" +
-						"\t*_dynamic_cast_ok = true;\n" +
+					m.ReturnType.RenderTypeCabi() + " " + cabiProtectedBaseName(c, m) + "(" + emitParametersCabi(m, ifv(m.IsConst, "const ", "")+subclassName+"*") + ") {\n" +
 						vbpreamble +
 						fixupProtectedReferences(emitAssignCppToCabi("\treturn ", m.ReturnType, vbCallTarget)) +
 						"}\n" +
@@ -1706,31 +1563,7 @@ extern "C" {
 			}
 		}
 
-		for _, m := range c.PrivateSignals {
-			exactSignal := `&` + c.ClassName + `::` + m.CppCallTarget()
-
-			paramArgs := []string{"slot"}
-			paramArgDefs := []string{"intptr_t cb"}
-
-			var signalCode string
-
-			for i, p := range m.Parameters {
-				signalCode += emitAssignCppToCabi(fmt.Sprintf("\t\t%s sigval%d = ", p.RenderTypeCabi(), i+1), p, p.cParameterName())
-				paramArgs = append(paramArgs, fmt.Sprintf("sigval%d", i+1))
-				paramArgDefs = append(paramArgDefs, p.RenderTypeCabi()+" "+p.cParameterName())
-			}
-
-			signalCode += "\t\t" + cabiCallbackName(c, m) + "(" + strings.Join(paramArgs, `, `) + ");\n"
-
-			ret.WriteString(
-				`void ` + cabiConnectName(c, m) + `(` + className + `* self, intptr_t slot) {` + "\n" +
-					"\t" + className + `::connect(self, ` + exactSignal + `, self, [=](` + emitParametersCpp(m) + `) {` + "\n" +
-					signalCode +
-					"\t});\n" +
-					"}\n" +
-					"\n",
-			)
-		}
+		// TODO private signals: https://github.com/mappu/miqt/pull/225
 
 		// Delete
 		// If we subclassed, our class destructor is always virtual. Therefore
