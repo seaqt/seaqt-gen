@@ -15,7 +15,6 @@ import (
 
 const (
 	MaxClangSubprocessCount = 16
-	BaseModule              = "github.com/mappu/miqt"
 )
 
 // CacheSubdir is the subdirectory under cachedir/ used to isolate Qt version caches.
@@ -28,10 +27,6 @@ func cacheFileRoot(inputHeader string) string {
 
 func parsedPath(inputHeader string) string {
 	return cacheFileRoot(inputHeader) + ".ours.json"
-}
-
-func importPathForQtPackage(packageName string) string {
-	return BaseModule + "/" + packageName
 }
 
 func findHeadersInDir(srcDir string, allowHeader func(string) bool) []string {
@@ -236,16 +231,6 @@ func generate(packageName string, srcDirs []string, allowHeaderFn func(string) b
 			}
 
 			counter++
-		}
-
-		goSrc, err := emitGo(parsed, filepath.Base(parsed.Filename), packageName)
-		if err != nil {
-			panic(err)
-		}
-
-		err = os.WriteFile(outputName+".go", []byte(goSrc), 0644)
-		if err != nil {
-			panic(err)
 		}
 
 		bindingCppSrc, err := emitBindingCpp(parsed, filepath.Base(parsed.Filename))
