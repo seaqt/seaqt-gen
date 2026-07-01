@@ -709,7 +709,7 @@ func AllowType(p CppParameter, isReturnType bool) error {
 
 	if strings.HasPrefix(p.ParameterType, "std::pair<") || p.IsChronoSeconds() {
 		// supported std:: types
-		return nil
+		return ErrTooComplex // TODO disabled in seaqt
 	}
 	if strings.HasPrefix(p.ParameterType, "std::") {
 		// std::initializer           e.g. qcborarray.h
