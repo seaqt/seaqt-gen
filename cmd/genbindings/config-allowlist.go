@@ -712,6 +712,7 @@ func AllowType(p CppParameter, isReturnType bool) error {
 		// supported std:: types
 		return ErrTooComplex // TODO disabled in seaqt
 	}
+
 	if strings.HasPrefix(p.ParameterType, "std::") {
 		// std::initializer           e.g. qcborarray.h
 		// std::string                QByteArray->toStdString(). There are QString overloads already

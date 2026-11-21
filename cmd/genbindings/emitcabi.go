@@ -88,9 +88,6 @@ func (p CppParameter) RenderTypeCabi() string {
 		p.ParameterType == "QByteArray" || p.ParameterType == "QByteArrayView" {
 		return "struct seaqt_string"
 
-	} else if p.ParameterType == "QAnyStringView" {
-		return "struct seaqt_string"
-
 	} else if inner, _, ok := p.QListOf(); ok {
 		return "struct seaqt_array " + cppComment("of "+inner.RenderTypeCabi())
 
