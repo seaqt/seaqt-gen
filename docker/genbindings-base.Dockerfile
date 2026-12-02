@@ -42,9 +42,10 @@ RUN \
     rm -rf /var/lib/apt/lists/*
 
 # aqtinstall for downloading Qt versions
+# FIXME: back to a PyPI aqtinstall once a release supports Qt 6.12 extensions (qtwebengine).
 RUN \
     python3 -m venv /aqtinstall && \
-    /aqtinstall/bin/pip install aqtinstall && \
+    /aqtinstall/bin/pip install "git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4" && \
     rm -rf /root/.cache
 
 # Go (for running tests; TODO move to separate image)
