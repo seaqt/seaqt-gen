@@ -38,3 +38,11 @@
 	path = gen/nim-seaqt-6.11
 	url = https://github.com/seaqt/nim-seaqt.git
 	branch = qt-6.11
+[submodule "gen/seaqt-6.12"]
+	path = gen/seaqt-6.12
+	url = https://github.com/seaqt/seaqt.git
+	branch = qt-6.12
+[submodule "gen/nim-seaqt-6.12"]
+	path = gen/nim-seaqt-6.12
+	url = https://github.com/seaqt/nim-seaqt.git
+	branch = qt-6.12
