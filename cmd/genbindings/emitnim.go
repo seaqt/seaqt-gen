@@ -934,9 +934,9 @@ func fromBytes(T: type string, v: struct_seaqt_string): string {.used.} =
 const privateDir = block:
   var flag = ""
   for path in QtCoreCFlags.split(" "):
-    if "QtCore" in path:
-      flag = " " & path & "/" & QtCoreBuildVersion & " " & path & "/" & QtCoreBuildVersion & "/QtCore"
-      break
+    if path.startsWith("-I") and "QtCore" in path:
+      let base = if path.endsWith(".framework"): path & "/Headers" else: path
+      flag.add " " & base & "/" & QtCoreBuildVersion & " " & base & "/" & QtCoreBuildVersion & "/QtCore"
   flag
 
 {.compile("../libseaqt-runtime.cpp", QtCoreCFlags & privateDir).}
