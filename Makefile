@@ -55,6 +55,22 @@ reset-gen:
 		cd ../..; \
 	done
 
+# reset-gen-nim resets each nim-seaqt submodule's version branch to its first commit,
+# then overwrites the first commit's tree with master's contents.
+reset-gen-nim:
+	git submodule update --init --recursive
+	for name in gen/nim-seaqt-*; do \
+		branch=$$(git config -f .gitmodules submodule.$$name.branch); \
+		first=$$(git -C $$name rev-list --max-parents=0 HEAD); \
+		cd $$name && \
+		git switch "$$branch" && \
+		git reset --hard "$$first" && \
+		git checkout master -- . && \
+		git add -A && \
+		git commit --amend --no-edit && \
+		cd ../..; \
+	done
+
 gencommits: genbindings
 	git submodule foreach git add -A ;\
 	git submodule foreach 'git commit -am "update bindings" || :'
