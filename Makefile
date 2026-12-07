@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 GO := go
 
-VERSIONS := 5.15 6.4
+VERSIONS := 5.15 6.4 6.5 6.8 6.11 6.12
 
 .PHONY: all
 all: genbindings
