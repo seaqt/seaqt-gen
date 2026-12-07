@@ -20,6 +20,7 @@ func TestSpecialMemberFlagsAgainstQtCache(t *testing.T) {
 
 	type want struct {
 		class   string
+		prefix  string // name prefix for inner classes
 		header  string // preferred header to take the record from
 		copyC   bool
 		copyA   bool
@@ -37,6 +38,10 @@ func TestSpecialMemberFlagsAgainstQtCache(t *testing.T) {
 		{class: "QSaveFile", header: "qsavefile.h", copyC: false, copyA: false, moveC: false, moveA: false, del: true, nonTriv: true},
 		{class: "QMutex", header: "qmutex.h", copyC: false, copyA: false, moveC: false, moveA: false, del: true, nonTriv: true},
 		{class: "QThread", header: "qthread.h", copyC: false, copyA: false, moveC: false, moveA: false, del: true, nonTriv: true},
+		// QScopedPointerPodDeleter: trivially copyable, trivial dtor
+		{class: "QScopedPointerPodDeleter", header: "qscopedpointer.h", copyC: true, copyA: true, moveC: true, moveA: true, del: true, nonTriv: false},
+		// QTextLayout::FormatRange: inner class, all special members usable, non-trivial dtor
+		{class: "FormatRange", prefix: "QTextLayout::", header: "qtextlayout.h", copyC: true, copyA: true, moveC: true, moveA: true, del: true, nonTriv: true},
 	}
 
 	entries, _ := os.ReadDir(dir)
@@ -110,7 +115,7 @@ func TestSpecialMemberFlagsAgainstQtCache(t *testing.T) {
 			continue
 		}
 
-		c, err := processClassType(rec, "")
+		c, err := processClassType(rec, w.prefix)
 		if err != nil {
 			t.Errorf("%s: processClassType: %v", w.class, err)
 			continue

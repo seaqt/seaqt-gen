@@ -597,7 +597,10 @@ nextMethod:
 		}
 
 		// Cross-check the special member flags: if the key is present but has
-		// neither `trivial` nor `userDeclared`, the member is deleted
+		// none of `simple`, `userDeclared`, or `trivial`, the member is
+		// deleted (and its node is missing from the AST). `simple` means
+		// implicitly declared and not deleted; user-declared members always
+		// have a node (handled by the node scan above).
 		specialMembers := map[string]*bool{
 			"copyCtor":   &ret.HasCopyCtor,
 			"copyAssign": &ret.HasCopyAssign,
@@ -609,9 +612,11 @@ nextMethod:
 			if !ok {
 				continue
 			}
-			if _, trivial := m["trivial"]; !trivial {
+			if _, simple := m["simple"]; !simple {
 				if _, userDeclared := m["userDeclared"]; !userDeclared {
-					*flag = false
+					if _, trivial := m["trivial"]; !trivial {
+						*flag = false
+					}
 				}
 			}
 		}
