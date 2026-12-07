@@ -43,6 +43,38 @@ func cabiDeleteName(c CppClass) string {
 	return cabiClassName(c.ClassName) + `_delete`
 }
 
+func cabiCopyCtorName(c CppClass) string {
+	return cabiClassName(c.ClassName) + `_new_copy`
+}
+
+func cabiMoveCtorName(c CppClass) string {
+	return cabiClassName(c.ClassName) + `_new_move`
+}
+
+func cabiCopyAssignName(c CppClass) string {
+	return cabiClassName(c.ClassName) + `_copyAssign`
+}
+
+func cabiMoveAssignName(c CppClass) string {
+	return cabiClassName(c.ClassName) + `_moveAssign`
+}
+
+// emitSpecialMemberCtorParams returns the C parameter list for a copy/move
+// constructor, including the vtable parameters when the class has virtual
+// methods.
+func emitSpecialMemberCtorParams(c *CppClass, derivedName string, isCopy bool) string {
+	params := ""
+	if len(c.VirtualMethods()) > 0 {
+		params = "const " + cabiVtableStructName(*c) + "* vtbl, size_t vdata, "
+	}
+	if isCopy {
+		params += "const " + derivedName + "* other"
+	} else {
+		params += derivedName + "* other"
+	}
+	return params
+}
+
 func cabiVirtBaseName(c CppClass) string {
 	return cabiClassName(c.ClassName) + `_virtbase`
 }
@@ -974,6 +1006,25 @@ extern "C" {
 			ret.WriteString("\n")
 		}
 
+		// Copy/move special members
+		if !cabiPreventStructDeclaration(className) {
+			if c.HasCopyCtor {
+				ret.WriteString(fmt.Sprintf("%s* %s(%s);\n", derivedName, cabiCopyCtorName(c), emitSpecialMemberCtorParams(&c, derivedName, true)))
+			}
+			if c.HasMoveCtor {
+				ret.WriteString(fmt.Sprintf("%s* %s(%s);\n", derivedName, cabiMoveCtorName(c), emitSpecialMemberCtorParams(&c, derivedName, false)))
+			}
+			if c.HasCopyAssign {
+				ret.WriteString(fmt.Sprintf("void %s(%s* self, const %s* other);\n", cabiCopyAssignName(c), derivedName, derivedName))
+			}
+			if c.HasMoveAssign {
+				ret.WriteString(fmt.Sprintf("void %s(%s* self, %s* other);\n", cabiMoveAssignName(c), derivedName, derivedName))
+			}
+			if c.HasCopyCtor || c.HasMoveCtor || c.HasCopyAssign || c.HasMoveAssign {
+				ret.WriteString("\n")
+			}
+		}
+
 		if len(c.DirectInheritClassInfo()) > 0 {
 			ret.WriteString(
 				"void " + cabiVirtBaseName(c) + "(" + className + "* src",
@@ -1135,6 +1186,7 @@ func emitBindingCpp(src *CppParsedHeader, filename string) (string, error) {
 #define SEAQT_ALIGNED_SIZEOF 1
 #include <cstddef>
 #include <new>
+#include <utility>
 template<typename T>
 static constexpr std::size_t seaqt_aligned_sizeof() {
 	constexpr auto alignment = sizeof(std::max_align_t);
@@ -1165,6 +1217,16 @@ static constexpr std::size_t seaqt_aligned_sizeof() {
 				ret.WriteString(
 					"\t" + subclassName + "(" + emitParametersCpp(ctor, vtableStructName) + "): " +
 						c.ClassName + "(" + emitParameterNames(ctor) + "), vtbl(vtbl) {}\n")
+			}
+			// Delegating copy/move constructors - the vtable is taken from the
+			// parameter, not copied from the source object
+			if c.HasCopyCtor {
+				ret.WriteString("\t" + subclassName + "(const " + subclassName + "& other, const " + vtableStructName + "* vtbl) : " +
+					c.ClassName + "(other), vtbl(vtbl) {}\n")
+			}
+			if c.HasMoveCtor {
+				ret.WriteString("\t" + subclassName + "(" + subclassName + "&& other, const " + vtableStructName + "* vtbl) : " +
+					c.ClassName + "(std::move(other)), vtbl(vtbl) {}\n")
 			}
 			ret.WriteString("\n")
 
@@ -1327,6 +1389,55 @@ static constexpr std::size_t seaqt_aligned_sizeof() {
 					"\n",
 			)
 
+		}
+
+		// Copy/move special members
+		if !cabiPreventStructDeclaration(className) {
+			if c.HasCopyCtor {
+				ret.WriteString(derivedName + "* " + cabiCopyCtorName(c) + "(" + emitSpecialMemberCtorParams(&c, derivedName, true) + ") {\n")
+				if len(virtualMethods) > 0 {
+					ret.WriteString(
+						"\tvoid* _mem_ = ::operator new(seaqt_aligned_sizeof<" + derivedName + ">() + vdata, std::nothrow);\n" +
+							"\treturn _mem_ ? new (_mem_)" + derivedName + "(*other, vtbl) : nullptr;\n",
+					)
+				} else {
+					ret.WriteString("\treturn new (std::nothrow) " + derivedName + "(*other);\n")
+				}
+				ret.WriteString("}\n\n")
+			}
+			if c.HasMoveCtor {
+				ret.WriteString(derivedName + "* " + cabiMoveCtorName(c) + "(" + emitSpecialMemberCtorParams(&c, derivedName, false) + ") {\n")
+				if len(virtualMethods) > 0 {
+					ret.WriteString(
+						"\tvoid* _mem_ = ::operator new(seaqt_aligned_sizeof<" + derivedName + ">() + vdata, std::nothrow);\n" +
+							"\treturn _mem_ ? new (_mem_)" + derivedName + "(std::move(*other), vtbl) : nullptr;\n",
+					)
+				} else {
+					ret.WriteString("\treturn new (std::nothrow) " + derivedName + "(std::move(*other));\n")
+				}
+				ret.WriteString("}\n\n")
+			}
+			if c.HasCopyAssign {
+				ret.WriteString("void " + cabiCopyAssignName(c) + "(" + derivedName + "* self, const " + derivedName + "* other) {\n")
+				if len(virtualMethods) > 0 {
+					// Assign only the base subobject - the vtable pointer belongs to
+					// this object and must not be taken from the source
+					ret.WriteString("\tstatic_cast<" + c.ClassName + "&>(*self) = *static_cast<const " + c.ClassName + "*>(other);\n")
+				} else {
+					ret.WriteString("\t*self = *other;\n")
+				}
+				ret.WriteString("}\n\n")
+			}
+			if c.HasMoveAssign {
+				ret.WriteString("void " + cabiMoveAssignName(c) + "(" + derivedName + "* self, " + derivedName + "* other) {\n" +
+					"\tif (self != other) ")
+				if len(virtualMethods) > 0 {
+					ret.WriteString("static_cast<" + c.ClassName + "&>(*self) = std::move(*static_cast<" + c.ClassName + "*>(other));\n")
+				} else {
+					ret.WriteString("*self = std::move(*other);\n")
+				}
+				ret.WriteString("}\n\n")
+			}
 		}
 
 		// Add a helper method to retrieve base class pointers
