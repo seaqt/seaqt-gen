@@ -28,6 +28,20 @@ func (node *AstNode) file() string {
 	return ""
 }
 
+func (node *AstNode) isImplicit() bool {
+	isImplicit, ok := node.Fields["isImplicit"].(bool)
+	return ok && isImplicit
+}
+
+func (node *AstNode) qualType(frame string) string {
+	// return qualified type or empty
+	if outer, ok := node.Fields[frame].(map[string]interface{}); ok {
+		qualType, _ := outer["qualType"].(string)
+		return qualType // empty if !ok
+	}
+	return ""
+}
+
 // parseHeader parses a whole C++ header into our CppParsedHeader intermediate format.
 func parseHeader(node *AstNode, addNamePrefix string, output *CppParsedHeader) {
 	kind := node.Kind
@@ -134,8 +148,13 @@ const (
 
 // processClassType parses a single C++ class definition into our intermediate format.
 func processClassType(node *AstNode, addNamePrefix string) (CppClass, error) {
-	var ret CppClass
-	ret.CanDelete = true
+	var ret = CppClass{
+		HasCopyCtor:   true,
+		HasCopyAssign: true,
+		HasMoveCtor:   true,
+		HasMoveAssign: true,
+		CanDelete:     true,
+	}
 
 	// Must have a name
 	nodename, ok := node.Fields["name"].(string)
@@ -291,17 +310,20 @@ nextMethod:
 			}
 
 		case "CXXConstructorDecl":
+			copy, move := isCopyMoveSpecialMember(node, ret.ClassName)
+			skip := !(visibility == VsPublic || node.isImplicit()) || isExplicitlyDeleted(node)
+			if copy || move || skip {
+				// Skip adding an explicit entry - special members are tracked via
+				// the HasCopyCtor/HasMoveCtor flags and generated separately
+				if skip {
+					if copy {
+						ret.HasCopyCtor = false
+					}
+					if move {
+						ret.HasMoveCtor = false
+					}
+				}
 
-			if isImplicit, ok := node.Fields["isImplicit"].(bool); ok && isImplicit {
-				// This is an implicit ctor. Therefore the class is constructable
-				// even if we're currently in a `private:` block.
-
-			} else if visibility != VsPublic {
-				continue // Skip private/protected
-			}
-
-			// Check if this is `= delete`
-			if isExplicitlyDeleted(node) {
 				continue
 			}
 
@@ -366,6 +388,23 @@ nextMethod:
 			methodName, ok := node.Fields["name"].(string)
 			if !ok {
 				return CppClass{}, errors.New("method has no name")
+			}
+
+			if methodName == "operator=" {
+				copy, move := isCopyMoveSpecialMember(node, ret.ClassName)
+
+				if copy || move {
+					// Special member - tracked via the HasCopyAssign/HasMoveAssign
+					// flags and generated separately
+					if !(visibility == VsPublic || node.isImplicit()) || isExplicitlyDeleted(node) {
+						if copy {
+							ret.HasCopyAssign = false
+						} else {
+							ret.HasMoveAssign = false
+						}
+					}
+					continue
+				}
 			}
 
 			isImplicit, ok := node.Fields["isImplicit"].(bool)
@@ -547,9 +586,62 @@ nextMethod:
 				}
 			}
 		}
+
+		// Non-trivial destructor
+		if dtor, ok := definitionData["dtor"].(map[string]any); ok {
+			if nonTrivial, _ := dtor["nonTrivial"].(bool); nonTrivial {
+				ret.HasNonTrivialDtor = true
+			} else if userDeclared, _ := dtor["userDeclared"].(bool); userDeclared {
+				ret.HasNonTrivialDtor = true
+			}
+		}
+
+		// Cross-check the special member flags: if the key is present but has
+		// neither `trivial` nor `userDeclared`, the member is deleted
+		specialMembers := map[string]*bool{
+			"copyCtor":   &ret.HasCopyCtor,
+			"copyAssign": &ret.HasCopyAssign,
+			"moveCtor":   &ret.HasMoveCtor,
+			"moveAssign": &ret.HasMoveAssign,
+		}
+		for key, flag := range specialMembers {
+			m, ok := definitionData[key].(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, trivial := m["trivial"]; !trivial {
+				if _, userDeclared := m["userDeclared"]; !userDeclared {
+					*flag = false
+				}
+			}
+		}
 	}
 
 	return ret, nil // done
+}
+
+// isCopyMoveSpecialMember checks whether the single parameter of a constructor
+// or `operator=` is the class itself - i.e. whether this is a copy/move
+// constructor or assignment. Returns (isCopy, isMove).
+func isCopyMoveSpecialMember(node *AstNode, className string) (bool, bool) {
+	if len(node.Inner) != 1 {
+		return false, false
+	}
+
+	qualType := node.Inner[0].qualType("type")
+	if qualType == "" {
+		return false, false
+	}
+
+	// `&&` only ever appears in rvalue references
+	isMove := strings.Contains(qualType, "&&")
+
+	p := parseSingleTypeString(qualType)
+	if p.Pointer || p.ParameterType != className {
+		return false, false
+	}
+
+	return !isMove, isMove
 }
 
 // isExplicitlyDeleted checks if this node is marked `= delete`.

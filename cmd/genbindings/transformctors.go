@@ -27,7 +27,7 @@ func astTransformConstructorOrder(packageName string, parsed *CppParsedHeader) {
 	}
 
 	// Iterate all classes
-	for i, c := range parsed.Classes {
+	for _, c := range parsed.Classes {
 
 		// Sort
 		sort.SliceStable(c.Ctors, func(i, j int) bool {
@@ -69,9 +69,6 @@ func astTransformConstructorOrder(packageName string, parsed *CppParsedHeader) {
 			// Default case: Normal
 			return false
 		})
-
-		// Persist mutation
-		parsed.Classes[i] = c
 
 	}
 }

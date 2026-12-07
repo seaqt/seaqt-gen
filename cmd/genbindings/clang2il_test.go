@@ -111,3 +111,65 @@ func TestPointerDepth(t *testing.T) {
 		}
 	}
 }
+
+func TestIsCopyMoveSpecialMember(t *testing.T) {
+	mkNode := func(qualType string) *AstNode {
+		return &AstNode{
+			Kind: "CXXConstructorDecl",
+			Inner: []*AstNode{{
+				Kind:   "ParmVarDecl",
+				Fields: map[string]interface{}{"type": map[string]interface{}{"qualType": qualType}},
+			}},
+		}
+	}
+
+	type testCase struct {
+		qualType string
+		isCopy   bool
+		isMove   bool
+	}
+
+	cases := []testCase{
+		// Implicit / user-declared copy constructor forms
+		{"const QFoo &", true, false},
+		{"const QFoo&", true, false},
+		{"QFoo &", true, false},
+		{"QFoo", true, false},
+		// Move constructor forms
+		{"QFoo &&", false, true},
+		{"QFoo&&", false, true},
+		// Inner classes
+		{"const QTextLayout::FormatRange &", true, false},
+		{"QTextLayout::FormatRange &&", false, true},
+		// Not special members
+		{"const QBar &", false, false},
+		{"QFoo *", false, false},
+		{"const QFoo *", false, false},
+		{"QString", false, false},
+	}
+
+	className := "QFoo"
+	for _, tc := range cases {
+		node := mkNode(tc.qualType)
+		if tc.qualType == "const QTextLayout::FormatRange &" || tc.qualType == "QTextLayout::FormatRange &&" {
+			className = "QTextLayout::FormatRange"
+		}
+		isCopy, isMove := isCopyMoveSpecialMember(node, className)
+		if isCopy != tc.isCopy || isMove != tc.isMove {
+			t.Errorf("isCopyMoveSpecialMember(%q): got (%v, %v), want (%v, %v)",
+				tc.qualType, isCopy, isMove, tc.isCopy, tc.isMove)
+		}
+	}
+
+	// Zero or two parameters are never special members
+	if isCopy, isMove := isCopyMoveSpecialMember(&AstNode{Kind: "CXXConstructorDecl"}, "QFoo"); isCopy || isMove {
+		t.Errorf("zero params: got (%v, %v), want (false, false)", isCopy, isMove)
+	}
+	twoParams := &AstNode{
+		Kind:  "CXXConstructorDecl",
+		Inner: []*AstNode{mkNode("const QFoo &").Inner[0], mkNode("int").Inner[0]},
+	}
+	if isCopy, isMove := isCopyMoveSpecialMember(twoParams, "QFoo"); isCopy || isMove {
+		t.Errorf("two params: got (%v, %v), want (false, false)", isCopy, isMove)
+	}
+}
