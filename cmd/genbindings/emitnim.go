@@ -199,6 +199,10 @@ func ncabiDeleteName(c CppClass) string {
 	return "f" + cabiClassNameNim(c.ClassName, true) + `_delete`
 }
 
+func ncabiCopyCtorName(c CppClass) string {
+	return "f" + cabiClassNameNim(c.ClassName, true) + `_new_copy`
+}
+
 func ncabiVirtBaseName(c CppClass) string {
 	return "f" + cabiClassNameNim(c.ClassName, true) + `_virtbase`
 }
@@ -1071,9 +1075,20 @@ export ` + pkg.UnitName + `_types
   dest.owned = source.owned
 
 `)
-				// TODO copy constructors
-				// https://github.com/nim-lang/Nim/issues/24760
-				types.WriteString("proc `=copy`(dest: var " + nimClassName + ", source: " + nimClassName + ") {.error.}\n")
+				if c.HasCopyCtor && len(c.VirtualMethods()) == 0 {
+					types.WriteString("proc " + ncabiCopyCtorName(c) + `(other: pointer): pointer {.importc: "` + cabiCopyCtorName(c) + `".}
+`)
+					types.WriteString("proc `=copy`(dest: var " + nimClassName + ", source: " + nimClassName + `) =
+  ` + "`=destroy`" + `(dest)
+  dest.h = ` + ncabiCopyCtorName(c) + `(source.h)
+  dest.owned = true
+
+`)
+				} else {
+					// TODO copy constructors for vtable classes
+					// https://github.com/nim-lang/Nim/issues/24760
+					types.WriteString("proc `=copy`(dest: var " + nimClassName + ", source: " + nimClassName + ") {.error.}\n")
+				}
 
 				types.WriteString(`proc delete*(self: sink ` + nimClassName + `) =
   let h = self.h
@@ -1093,8 +1108,19 @@ proc deleteLater*(self: sink ` + nimClassName + `) =
 			}
 
 		} else {
-			// https://github.com/nim-lang/Nim/issues/24760
-			types.WriteString("proc `=copy`(dest: var " + nimClassName + ", source: " + nimClassName + ") {.error.}\n")
+			if c.HasCopyCtor && len(c.VirtualMethods()) == 0 {
+				types.WriteString("proc " + ncabiCopyCtorName(c) + `(other: pointer): pointer {.importc: "` + cabiCopyCtorName(c) + `".}
+`)
+				types.WriteString("proc `=copy`(dest: var " + nimClassName + ", source: " + nimClassName + `) =
+  ` + "`=destroy`" + `(dest)
+  dest.h = ` + ncabiCopyCtorName(c) + `(source.h)
+  dest.owned = true
+
+`)
+			} else {
+				// https://github.com/nim-lang/Nim/issues/24760
+				types.WriteString("proc `=copy`(dest: var " + nimClassName + ", source: " + nimClassName + ") {.error.}\n")
+			}
 
 			// https://github.com/nim-lang/Nim/issues/24762
 			// https://github.com/nim-lang/Nim/issues/24764
