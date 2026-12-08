@@ -81,7 +81,10 @@ genbranches:
 	export GIT_BRANCH=$$(git rev-parse --abbrev-ref HEAD);\
 	cd gen/ ;\
 	for v in $(VERSIONS); do \
-		for a in *seaqt-$$v; do cd $$a && git switch -C $$GIT_BRANCH-$$v && cd ..; done ;\
+		for a in *seaqt-$$v; do \
+			branch=$$GIT_BRANCH-$$v; [ $$GIT_BRANCH = master ] && branch=qt-$$v; \
+			cd $$a && git switch -C $$branch && cd ..; \
+		done ;\
 	done
 
 .PHONY: all genbindings gencommits github-ssh
