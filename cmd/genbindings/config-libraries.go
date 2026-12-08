@@ -1,44 +1,41 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-var (
-	ErrNoVersionSpecified = errors.New("Qt version must be specified (use -version=5.15 etc)")
-)
+func toMajor(qtVersion string) string {
+	parts := strings.SplitN(qtVersion, ".", 2)
+	return parts[0]
+}
+func toMajorMinor(qtVersion string) string {
+	parts := strings.SplitN(qtVersion, ".", 3)
+	return parts[0] + "." + parts[1]
+}
 
-func ProcessLibraries(clangBin, outDir, extraLibsDir string, majorMinor string) {
-	if majorMinor == "" {
-		panic(ErrNoVersionSpecified)
-	}
-
-	parts := strings.SplitN(majorMinor, ".", 2)
-	major := parts[0]
-
+func ProcessLibraries(clangBin, outDir, extraLibsDir string) {
+	qtVersion := qmakeQuery("QT_VERSION")
+	major := toMajor(qtVersion)
+	majorMinor := toMajorMinor(qtVersion)
 	CacheSubdir = "qt" + majorMinor
 
 	if major == "5" {
-		buildQt5(clangBin, outDir, extraLibsDir, majorMinor)
+		buildQt5(clangBin, outDir, extraLibsDir, qtVersion)
 	} else if major == "6" {
-		buildQt6(clangBin, outDir, extraLibsDir, majorMinor)
+		buildQt6(clangBin, outDir, extraLibsDir, qtVersion)
 	} else {
-		panic("unsupported qt version: " + majorMinor)
+		panic("unsupported qt version: " + major)
 	}
 }
 
-func buildQt5(clangBin, outDir, extraLibsDir, majorMinor string) {
+func buildQt5(clangBin, outDir, extraLibsDir, qtVersion string) {
 	flushKnownTypes()
 	InsertTypedefs(false)
 
-	qt5Include := os.Getenv("QT5_INCLUDE")
-	if qt5Include == "" {
-		qt5Include = "/usr/include/x86_64-linux-gnu/qt5"
-	}
-
+	qtHeaders := qmakeQuery("QT_INSTALL_HEADERS")
+	majorMinor := toMajorMinor(qtVersion)
 	qtDir := filepath.Join(outDir, "seaqt-"+majorMinor)
 	seaqtDir := filepath.Join(qtDir, "seaqt")
 
@@ -65,22 +62,19 @@ func buildQt5(clangBin, outDir, extraLibsDir, majorMinor string) {
 	}
 	for _, lib := range modules {
 		generate(
-			"Qt"+lib, "Qt5"+lib,
-			[]string{filepath.Join(qt5Include, "Qt"+lib)},
+			"Qt"+lib, "Qt5"+lib, qtHeaders, qtVersion,
+			[]string{filepath.Join(qtHeaders, "Qt"+lib)},
 			clangBin, "", seaqtDir,
 		)
 	}
 }
 
-func buildQt6(clangBin, outDir, extraLibsDir, majorMinor string) {
+func buildQt6(clangBin, outDir, extraLibsDir, qtVersion string) {
 	flushKnownTypes()
 	InsertTypedefs(true)
 
-	qt6Include := os.Getenv("QT6_INCLUDE")
-	if qt6Include == "" {
-		qt6Include = "/usr/include/x86_64-linux-gnu/qt6"
-	}
-
+	qtHeaders := qmakeQuery("QT_INSTALL_HEADERS")
+	majorMinor := toMajorMinor(qtVersion)
 	qtDir := filepath.Join(outDir, "seaqt-"+majorMinor)
 	seaqtDir := filepath.Join(qtDir, "seaqt")
 
@@ -104,8 +98,8 @@ func buildQt6(clangBin, outDir, extraLibsDir, majorMinor string) {
 
 	for _, lib := range modules {
 		generate(
-			"Qt"+lib, "Qt6"+lib,
-			[]string{filepath.Join(qt6Include, "Qt"+lib)},
+			"Qt"+lib, "Qt6"+lib, qtHeaders, qtVersion,
+			[]string{filepath.Join(qtHeaders, "Qt"+lib)},
 			clangBin, "--std=c++17", seaqtDir,
 		)
 	}
