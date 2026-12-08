@@ -54,6 +54,8 @@ func buildQt5(clangBin, outDir, extraLibsDir, qtVersion string) {
 
 		"Pdf", "PdfWidgets", "Positioning",
 
+		"Qml", "Quick",
+
 		// TODO Not sure where these are from :)
 		"WebKit", "WebKitWidgets",
 
@@ -89,11 +91,15 @@ func buildQt6(clangBin, outDir, extraLibsDir, qtVersion string) {
 
 		"Pdf", "PdfWidgets", "Positioning",
 
+		"RemoteObjects",
+
 		"StateMachine",
 
 		"Designer", "UiPlugin", "UiTools",
 
 		"Qml",
+
+		"Quick", "WebEngineQuick",
 	}
 
 	for _, lib := range modules {
