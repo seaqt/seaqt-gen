@@ -17,15 +17,21 @@ cmd/genbindings/genbindings: go.mod cmd/genbindings/*.go
 	$(GO) build -o cmd/genbindings/genbindings ./cmd/genbindings
 
 .PHONY: genbindings
-genbindings: cmd/miqt-docker/miqt-docker cmd/genbindings/genbindings
-	cd cmd/genbindings && ../miqt-docker/miqt-docker genbindings ./genbindings
-	cd gen/ ;\
-	for a in *seaqt-*; do cp -aR ../libseaqt/* $$a; done ;\
-	for v in $(VERSIONS); do \
-		for a in *seaqt-$${v}; do cp -aR ../libseaqt-$${v%%.*}/* $$a; done ;\
-	done
+genbindings: $(VERSIONS:%=genbindings-%)
 
-.PHONY: test-cmd
+# Build the shared base Docker image (Go + dev tools + aqtinstall, no Qt)
+.PHONY: genbindings-base
+genbindings-base: cmd/miqt-docker/miqt-docker docker/genbindings-base.Dockerfile
+	./cmd/miqt-docker/miqt-docker genbindings-base true
+
+# Generate bindings for each Qt version
+$(VERSIONS:%=genbindings-%): genbindings-base cmd/miqt-docker/miqt-docker cmd/genbindings/genbindings
+	export VERSION=$(@:genbindings-%=%) && \
+	cd cmd/genbindings && ../miqt-docker/miqt-docker genbindings-qt$${VERSION} ./genbindings -version=$${VERSION} && cd ../.. && \
+	for a in libseaqt/*; do cp -aR "$$a" "gen/seaqt-$${VERSION}/"; done && \
+	for a in libseaqt-$${VERSION%.*}/*; do cp -aR "$$a" gen/seaqt-$${VERSION}/; done
+
+.PHONY: genbindings test-cmd
 test-cmd: cmd/miqt-docker/miqt-docker
 	./cmd/miqt-docker/miqt-docker genbindings go test ./cmd/...
 
@@ -67,7 +73,6 @@ github-ssh:
 	git submodule foreach --recursive 'git config url."git@github.com:".insteadOf "https://github.com/"'
 
 .PHONY: test $(VERSIONS:%=test-%)
-$(VERSIONS:%=test-%): cmd/miqt-docker/miqt-docker
-	./cmd/miqt-docker/miqt-docker genbindings /bin/bash -c 'cd gen/seaqt-$(@:test-%=%) && make -j$$(nproc) test'
+$(VERSIONS:%=test-%): genbindings-base cmd/miqt-docker/miqt-docker
+	./cmd/miqt-docker/miqt-docker genbindings-qt$(@:test-%=%) /bin/bash -c 'cd gen/seaqt-$(@:test-%=%) && make -j$$(nproc) test'
 test: $(VERSIONS:%=test-%)
-

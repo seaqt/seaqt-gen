@@ -228,8 +228,14 @@ func main() {
 	clang := flag.String("clang", "clang", "Custom path to clang")
 	outDir := flag.String("outdir", "../../gen", "Output directory for generated gen_** files")
 	extraLibsDir := flag.String("extralibs", "/usr/local/src/", "Base directory to find extra library checkouts")
+	version := flag.String("version", "", "Qt version to generate bindings for (5 or 6)")
+	buildOnly := flag.Bool("build-only", false, "Exit after building the Docker image, skip generation")
 
 	flag.Parse()
+
+	if *buildOnly {
+		return
+	}
 
 	clangVersionInfo, err := exec.Command(*clang, `--version`).CombinedOutput()
 	if err != nil {
@@ -239,5 +245,5 @@ func main() {
 		log.Printf("WARNING: miqt/genbindings works best with clang-14")
 	}
 
-	ProcessLibraries(*clang, *outDir, *extraLibsDir)
+	ProcessLibraries(*clang, *outDir, *extraLibsDir, *version)
 }

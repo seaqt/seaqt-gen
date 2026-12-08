@@ -1,28 +1,49 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
-func ProcessLibraries(clangBin, outDir, extraLibsDir string) {
-	buildQt5(clangBin, outDir, extraLibsDir)
-	buildQt6(clangBin, outDir, extraLibsDir)
+var (
+	ErrNoVersionSpecified = errors.New("Qt version must be specified (use -version=5.15 etc)")
+)
+
+func ProcessLibraries(clangBin, outDir, extraLibsDir string, majorMinor string) {
+	if majorMinor == "" {
+		panic(ErrNoVersionSpecified)
+	}
+
+	parts := strings.SplitN(majorMinor, ".", 2)
+	major := parts[0]
+
+	CacheSubdir = "qt" + majorMinor
+
+	if major == "5" {
+		buildQt5(clangBin, outDir, extraLibsDir, majorMinor)
+	} else if major == "6" {
+		buildQt6(clangBin, outDir, extraLibsDir, majorMinor)
+	} else {
+		panic("unsupported qt version: " + majorMinor)
+	}
 }
 
-func buildQt5(clangBin, outDir, extraLibsDir string) {
+func buildQt5(clangBin, outDir, extraLibsDir, majorMinor string) {
 	flushKnownTypes()
 	InsertTypedefs(false)
 
-	majorMinor := "5.15"
-	CacheSubdir = "qt" + majorMinor
+	qt5Include := os.Getenv("QT5_INCLUDE")
+	if qt5Include == "" {
+		qt5Include = "/usr/include/x86_64-linux-gnu/qt5"
+	}
+
 	qtDir := filepath.Join(outDir, "seaqt-"+majorMinor)
 	seaqtDir := filepath.Join(qtDir, "seaqt")
+
 	os.RemoveAll(seaqtDir)
 
-	// TODO more modules, ideally via command-line support instead of this file
-	// Must be processed in topological dependency order - loosely based on miqt
-	// but without external modules
 	modules := []string{
 		// https://doc.qt.io/qt-5/qtmodules.html#qt-essentials
 		"Core", "Gui", "Widgets", "Network", "Multimedia", "MultimediaWidgets",
@@ -45,20 +66,24 @@ func buildQt5(clangBin, outDir, extraLibsDir string) {
 	for _, lib := range modules {
 		generate(
 			"Qt"+lib, "Qt5"+lib,
-			[]string{"/usr/include/x86_64-linux-gnu/qt5/Qt" + lib},
+			[]string{filepath.Join(qt5Include, "Qt"+lib)},
 			clangBin, "", seaqtDir,
 		)
 	}
 }
 
-func buildQt6(clangBin, outDir, extraLibsDir string) {
+func buildQt6(clangBin, outDir, extraLibsDir, majorMinor string) {
 	flushKnownTypes()
 	InsertTypedefs(true)
 
-	majorMinor := "6.4"
-	CacheSubdir = "qt" + majorMinor
+	qt6Include := os.Getenv("QT6_INCLUDE")
+	if qt6Include == "" {
+		qt6Include = "/usr/include/x86_64-linux-gnu/qt6"
+	}
+
 	qtDir := filepath.Join(outDir, "seaqt-"+majorMinor)
 	seaqtDir := filepath.Join(qtDir, "seaqt")
+
 	os.RemoveAll(seaqtDir)
 
 	modules := []string{
@@ -80,9 +105,8 @@ func buildQt6(clangBin, outDir, extraLibsDir string) {
 	for _, lib := range modules {
 		generate(
 			"Qt"+lib, "Qt6"+lib,
-			[]string{"/usr/include/x86_64-linux-gnu/qt6/Qt" + lib},
+			[]string{filepath.Join(qt6Include, "Qt"+lib)},
 			clangBin, "--std=c++17", seaqtDir,
 		)
-
 	}
 }
