@@ -45,4 +45,4 @@ jobs:
 
     - name: Compile test (Qt ${{ matrix.version }})
       run: |
-        make test-${{ matrix.version }}
+        make test-${{ matrix.version }} examples-${{ matrix.version }}

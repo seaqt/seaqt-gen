@@ -76,3 +76,8 @@ github-ssh:
 $(VERSIONS:%=test-%): genbindings-base cmd/miqt-docker/miqt-docker
 	./cmd/miqt-docker/miqt-docker genbindings-qt$(@:test-%=%) /bin/bash -c 'cd gen/seaqt-$(@:test-%=%) && make -j$$(nproc) test'
 test: $(VERSIONS:%=test-%)
+
+.PHONY: examples $(VERSIONS:%=examples-%)
+$(VERSIONS:%=examples-%): genbindings-base cmd/miqt-docker/miqt-docker
+	./cmd/miqt-docker/miqt-docker genbindings-qt$(@:examples-%=%) /bin/bash -c 'cd examples && make -j$$(nproc) seaqt-$(@:examples-%=%)'
+examples: $(VERSIONS:%=examples-%)
